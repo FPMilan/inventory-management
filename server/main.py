@@ -1,8 +1,8 @@
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from mock_data import inventory_items, orders, demand_forecasts, backlog_items, spending_summary, monthly_spending, category_spending, recent_transactions, purchase_orders
 
 app = FastAPI(title="Factory Inventory Management System")
@@ -408,6 +408,59 @@ def create_restock_order(request: CreateRestockOrderRequest):
 def get_submitted_restock_orders():
     """List restocking orders submitted in this server session."""
     return submitted_restock_orders
+
+# In-memory tasks created from the UI. Mock tasks live in the frontend,
+# so IDs start high to avoid colliding with them.
+tasks_store: list = []
+_next_task_id = 1001
+
+
+class TaskCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    priority: Literal["high", "medium", "low"]
+    dueDate: date
+
+
+def _find_task(task_id: int) -> dict:
+    for task in tasks_store:
+        if task["id"] == task_id:
+            return task
+    raise HTTPException(status_code=404, detail="Task not found")
+
+
+@app.get("/api/tasks")
+def get_tasks():
+    return tasks_store
+
+
+@app.post("/api/tasks", status_code=201)
+def create_task(request: TaskCreate):
+    global _next_task_id
+    task = {
+        "id": _next_task_id,
+        "title": request.title.strip(),
+        "priority": request.priority,
+        "dueDate": request.dueDate.isoformat(),
+        "status": "pending",
+    }
+    _next_task_id += 1
+    tasks_store.insert(0, task)
+    return task
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_task(task_id: int):
+    task = _find_task(task_id)
+    tasks_store.remove(task)
+    return {"deleted": task_id}
+
+
+@app.patch("/api/tasks/{task_id}")
+def toggle_task(task_id: int):
+    task = _find_task(task_id)
+    task["status"] = "completed" if task["status"] == "pending" else "pending"
+    return task
+
 
 if __name__ == "__main__":
     import uvicorn
